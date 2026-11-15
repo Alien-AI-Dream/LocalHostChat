@@ -20,3 +20,9 @@ Thumbs.db
 # Project specific
 *.mov
 .agents/
+received/
+received_*
+
+# Build artifacts (distribute via GitHub Releases, not git)
+installer/LocalHostChat.exe
+installer/LocalHostChat_Setup.bat
