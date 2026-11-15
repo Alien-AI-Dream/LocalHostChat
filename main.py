@@ -1,5 +1,5 @@
 """ 局域网互传助手 - 简化版 (手机浏览器直连) 运行: python main.py """
-import socket, json, time, uuid, webbrowser, threading, os
+import socket, json, time, uuid, webbrowser, threading, os, sys
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, UploadFile, WebSocket, WebSocketDisconnect, Request, HTTPException
 from typing import List
@@ -17,7 +17,6 @@ WS_CLIENTS = set() # WebSocket 客户端集合
 MY_IP = "127.0.0.1"
 UPLOAD_DIR = "received"  # 接收文件专用目录，避免污染工作目录
 MAX_UPLOAD = 1024 * 1024 * 1024  # 单文件上限 1GB，流式写盘防内存耗尽
-os.makedirs(UPLOAD_DIR, exist_ok=True)
 
 import random
 NICKNAMES_POOL = ["青柠", "海盐", "星野", "晚风", "山雾", "晨光", "岛屿", "汽水", "薄荷", "云杉", "拾光", "南屿", "白泽", "青鸟", "木棉", "潮汐", "萤火", "松果", "岚风", "北落"]
@@ -54,7 +53,9 @@ def pick_port(preferred, tries=10):
 @asynccontextmanager
 async def lifespan(app):
     global MY_IP
-    register_firewall_rule()
+    ci = bool(os.environ.get("CI"))
+    if not ci:
+        register_firewall_rule()
     MY_IP = get_local_ip()
 
     def open_browser():
@@ -62,7 +63,8 @@ async def lifespan(app):
         _t.sleep(1.5)
         webbrowser.open(f"http://127.0.0.1:{MY_PORT}")
 
-    threading.Thread(target=open_browser, daemon=True).start()
+    if not ci:
+        threading.Thread(target=open_browser, daemon=True).start()
 
     def warm_icons():
         for s in (180, 192, 512):
@@ -96,6 +98,8 @@ async def broadcast_to_all(message: dict):
 
 def register_firewall_rule():
     """Add Windows Firewall rule so other LAN devices can connect"""
+    if sys.platform != "win32":
+        return
     import subprocess
     rule_name = "LocalHostChat Server"
     # Port-based rule (not program-path-based), survives exe moves/rebuilds
@@ -128,6 +132,7 @@ async def upload(files: List[UploadFile], request: Request):
         # 只取文件名部分，剥离任何路径成分，防目录穿越；统一落入专用目录
         safe_name = os.path.basename((file.filename or "file").replace("\\", "/")).strip() or "file"
         path = os.path.join(UPLOAD_DIR, f"{fid}_{safe_name}")
+        os.makedirs(UPLOAD_DIR, exist_ok=True)
         size = 0
         try:
             with open(path, "wb") as f:
