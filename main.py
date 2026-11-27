@@ -28,14 +28,71 @@ def generate_nickname():
 #== == == == == == == == = 网络工具 == == == == == == == == =
 
 def get_local_ip():
+    """选择可供局域网设备访问的地址，避免被 WSL/虚拟机/代理网卡覆盖。"""
+    if sys.platform == "win32":
+        try:
+            import subprocess
+            cmd = (
+                "Get-NetAdapter -Physical -ErrorAction SilentlyContinue | "
+                "Where-Object { $_.Status -eq 'Up' } | ForEach-Object { "
+                "$a=$_; Get-NetIPAddress -AddressFamily IPv4 -InterfaceIndex $a.ifIndex "
+                "-ErrorAction SilentlyContinue | Where-Object { $_.SkipAsSource -eq $false } | "
+                "ForEach-Object { [pscustomobject]@{Alias=$a.Name; IP=$_.IPAddress} } } | ConvertTo-Json -Compress"
+            )
+            r = subprocess.run(["powershell", "-NoProfile", "-Command", cmd],
+                               capture_output=True, text=True, timeout=5)
+            if r.returncode == 0 and r.stdout.strip():
+                data = json.loads(r.stdout)
+                if isinstance(data, dict):
+                    data = [data]
+                candidates = [(str(item.get("Alias", "")), str(item.get("IP", "")))
+                              for item in (data if isinstance(data, list) else [])]
+
+                # 手机通常与主机通过 Wi-Fi 连接：优先 WLAN，再选以太网。
+                for needle in ("wlan", "wi-fi", "wifi", "无线", "ethernet", "以太网"):
+                    for alias, ip in candidates:
+                        if needle in alias.lower() and _is_lan_ipv4(ip):
+                            return ip
+
+                for alias, ip in candidates:
+                    if _is_lan_ipv4(ip) and not any(x in alias.lower() for x in
+                            ("virtual", "vethernet", "hyper-v", "wsl", "vpn",
+                             "bluetooth", "vmware", "vbox", "web3", "tap", "tun")):
+                        return ip
+        except Exception:
+            pass
+
+    # macOS / Linux（及 Windows 的兜底）：枚举本机地址，排除链路本地和代理网段。
+    try:
+        for ip in socket.gethostbyname_ex(socket.gethostname())[2]:
+            if _is_lan_ipv4(ip):
+                return ip
+    except Exception:
+        pass
+
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     try:
         s.connect(("8.8.8.8", 80))
-        return s.getsockname()[0]
-    except:
+        ip = s.getsockname()[0]
+        return ip if _is_lan_ipv4(ip) else "127.0.0.1"
+    except Exception:
         return "127.0.0.1"
     finally:
         s.close()
+
+
+def _is_lan_ipv4(ip):
+    """仅接受常见私有局域网 IPv4，排除 169.254、虚拟代理及环回地址。"""
+    try:
+        parts = [int(p) for p in ip.split(".")]
+        if len(parts) != 4 or any(p < 0 or p > 255 for p in parts):
+            return False
+        a, b = parts[0], parts[1]
+        if ip.startswith("127.") or ip.startswith("169.254."):
+            return False
+        return (a == 10 or (a == 172 and 16 <= b <= 31) or (a == 192 and b == 168))
+    except (AttributeError, ValueError):
+        return False
 
 
 def pick_port(preferred, tries=10):
@@ -96,23 +153,35 @@ async def broadcast_to_all(message: dict):
         WS_CLIENTS.difference_update(disconnected)
 
 
+def _firewall_ports():
+    """读取已存在的 LocalHostChat 放行规则覆盖的端口（只读）"""
+    import subprocess
+    cmd = ('Get-NetFirewallRule -DisplayName "LocalHostChat Server" -ErrorAction SilentlyContinue | '
+           'Where-Object { $_.Enabled -eq "True" -and $_.Action -eq "Allow" -and $_.Direction -eq "Inbound" } | '
+           'ForEach-Object { ($_ | Get-NetFirewallPortFilter).LocalPort }')
+    r = subprocess.run(["powershell", "-NoProfile", "-Command", cmd], capture_output=True, text=True)
+    return set(r.stdout.split())
+
+
 def register_firewall_rule():
-    """Add Windows Firewall rule so other LAN devices can connect"""
+    """Add Windows Firewall rule so other LAN devices can connect (idempotent)"""
     if sys.platform != "win32":
         return
     import subprocess
     rule_name = "LocalHostChat Server"
-    # Port-based rule (not program-path-based), survives exe moves/rebuilds
-    cmd = f'New-NetFirewallRule -DisplayName "{rule_name}" -Direction Inbound -Protocol TCP -LocalPort {MY_PORT} -Action Allow -ErrorAction SilentlyContinue'
-    result = subprocess.run(["powershell", "-Command", cmd], capture_output=True, text=True)
-    if result.returncode == 0:
-        check = subprocess.run(["powershell", "-Command", f'Get-NetFirewallRule -DisplayName "{rule_name}" -ErrorAction SilentlyContinue | Select-Object -ExpandProperty DisplayName'], capture_output=True, text=True)
-        if rule_name in check.stdout:
-            print(f"[FW] Firewall rule active for port {MY_PORT}")
+    # 已有覆盖本端口的启用放行规则则复用，避免每次启动重复建规则
+    if str(MY_PORT) in _firewall_ports():
+        print(f"[FW] Firewall rule active for port {MY_PORT}")
+        return
+    cmd = f'New-NetFirewallRule -DisplayName "{rule_name}" -Direction Inbound -Protocol TCP -LocalPort {MY_PORT} -Action Allow -ErrorAction Stop'
+    result = subprocess.run(["powershell", "-NoProfile", "-Command", cmd], capture_output=True, text=True)
+    if result.returncode == 0 and str(MY_PORT) in _firewall_ports():
+        print(f"[FW] Firewall rule active for port {MY_PORT}")
     else:
-        # Common on first run without admin - rule may need manual setup
-        # Pre-created rule during build already covers the user
-        pass
+        # 非管理员无法建规则：明确告警，否则局域网设备会被防火墙静默拦截
+        print(f"[!] 无法自动添加端口 {MY_PORT} 的防火墙入站规则（需要管理员权限）。")
+        print("[!] 局域网设备可能无法连接。请以管理员身份运行一次，或手动执行：")
+        print(f'    New-NetFirewallRule -DisplayName "{rule_name}" -Direction Inbound -Protocol TCP -LocalPort {MY_PORT} -Action Allow')
 
 @app.get("/", response_class=HTMLResponse)
 def index(): return generate_html()
@@ -1127,4 +1196,5 @@ if __name__ == "__main__":
     MY_PORT = pick_port(preferred)
     if MY_PORT != preferred:
         print(f"[!] 端口 {preferred} 已被占用（可能有旧实例在运行），本次改用 {MY_PORT}")
+        print(f"[!] 若占用者是旧版程序，建议先退出它再启动，以使用默认端口 {preferred}（防火墙通常已放行）。")
     uvicorn.run(app, host="0.0.0.0", port=MY_PORT, log_level="warning", access_log=False, ws_ping_interval=None, ws_ping_timeout=None)

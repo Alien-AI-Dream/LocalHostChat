@@ -108,3 +108,65 @@ def test_history_shape(client):
     data = client.get("/api/history").json()
     assert isinstance(data["chat"], list)
     assert isinstance(data["files"], list)
+
+
+def test_firewall_noop_on_non_windows(monkeypatch):
+    import subprocess as sp
+    monkeypatch.setattr(main.sys, "platform", "linux")
+
+    def boom(*a, **k):
+        raise AssertionError("non-Windows must not touch firewall")
+
+    monkeypatch.setattr(sp, "run", boom)
+    main.register_firewall_rule()
+
+
+def test_firewall_idempotent_reuses_existing(monkeypatch, capsys):
+    import subprocess as sp
+    monkeypatch.setattr(main.sys, "platform", "win32")
+    monkeypatch.setattr(main, "MY_PORT", 8080)
+    monkeypatch.setattr(main, "_firewall_ports", lambda: {"8080"})
+
+    def boom(*a, **k):
+        raise AssertionError("must not create a duplicate rule")
+
+    monkeypatch.setattr(sp, "run", boom)
+    main.register_firewall_rule()
+    assert "active for port 8080" in capsys.readouterr().out
+
+
+def test_firewall_warns_when_cannot_create(monkeypatch, capsys):
+    import subprocess as sp
+    monkeypatch.setattr(main.sys, "platform", "win32")
+    monkeypatch.setattr(main, "MY_PORT", 8099)
+    monkeypatch.setattr(main, "_firewall_ports", lambda: set())
+
+    class R:
+        returncode = 1
+        stdout = ""
+        stderr = "denied"
+
+    monkeypatch.setattr(sp, "run", lambda *a, **k: R())
+    main.register_firewall_rule()
+    out = capsys.readouterr().out
+    assert "无法自动添加" in out and "8099" in out
+
+
+def test_lan_ipv4_filter():
+    assert main._is_lan_ipv4("192.168.3.22")
+    assert main._is_lan_ipv4("10.0.0.8")
+    assert main._is_lan_ipv4("172.31.255.2")
+    assert not main._is_lan_ipv4("127.0.0.1")
+    assert not main._is_lan_ipv4("169.254.98.64")
+    assert not main._is_lan_ipv4("198.18.0.1")
+
+
+def test_get_local_ip_prefers_real_wlan(monkeypatch):
+    class R:
+        returncode = 0
+        stdout = '[{"Alias":"WLAN","IP":"192.168.3.22"},{"Alias":"vEthernet (WSL)","IP":"172.30.240.1"},{"Alias":"Ethernet","IP":"192.168.56.1"}]'
+
+    import subprocess
+    monkeypatch.setattr(main.sys, "platform", "win32")
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: R())
+    assert main.get_local_ip() == "192.168.3.22"
