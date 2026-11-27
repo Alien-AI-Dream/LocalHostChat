@@ -1,5 +1,7 @@
 # -*- mode: python ; coding: utf-8 -*-
 
+import sys
+
 
 a = Analysis(
     ['main.py'],
@@ -36,3 +38,16 @@ exe = EXE(
     codesign_identity=None,
     entitlements_file=None,
 )
+
+if sys.platform == 'darwin':
+    app = BUNDLE(
+        exe,
+        name='LocalHostChat.app',
+        bundle_identifier='com.alienaidream.localhostchat',
+        info_plist={
+            'CFBundleName': 'LocalHostChat',
+            'CFBundleDisplayName': '局域网互传',
+            'CFBundleShortVersionString': '1.2',
+            'NSHighResolutionCapable': True,
+        },
+    )

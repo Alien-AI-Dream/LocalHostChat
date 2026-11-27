@@ -30,9 +30,12 @@
 
 ### 方式一：直接运行（推荐给用户）
 
-1. 从 [Releases](https://github.com/Alien-AI-Dream/LocalHostChat/releases) 下载最新的 `LocalHostChat.exe`
-2. 双击运行，浏览器会自动打开
-3. 同一局域网下的设备扫码或访问显示的地址即可加入
+1. 从 [Releases](https://github.com/Alien-AI-Dream/LocalHostChat/releases) 下载对应平台：
+   - Windows：`LocalHostChat.exe`
+   - macOS Apple Silicon：`LocalHostChat-macOS-arm64.zip`
+   - macOS Intel：`LocalHostChat-macOS-x64.zip`
+2. Windows 双击 exe；macOS 解压后将 `LocalHostChat.app` 拖入「应用程序」，首次打开如被 Gatekeeper 阻止，可右键选择「打开」。
+3. 浏览器会自动打开；同一局域网下的设备扫码或访问显示的地址即可加入
 
 ### 方式二：源码运行
 
@@ -59,8 +62,10 @@ python main.py
 ```bash
 pip install pyinstaller
 pyinstaller LocalHostChat.spec
-# 输出在 dist/LocalHostChat.exe
 ```
+
+- Windows 输出：`dist/LocalHostChat.exe`
+- macOS 输出：`dist/LocalHostChat.app`，可使用 `ditto -c -k --sequesterRsrc --keepParent dist/LocalHostChat.app LocalHostChat-macOS.zip` 打包
 
 > 打包产物（`dist/`、`installer/LocalHostChat.exe`、`installer/LocalHostChat_Setup.bat`）不纳入 git，请通过 **GitHub Releases** 分发安装包。
 
@@ -78,7 +83,7 @@ pip install -r requirements.txt -r requirements-dev.txt
 pytest -q          # 运行测试套件
 ```
 
-CI（GitHub Actions）在 **Ubuntu / Windows / macOS** 三平台运行测试，并在 Windows 上打包 exe 验证构建。测试通过 `CI=1` 环境变量自动跳过防火墙与自动开浏览器步骤。
+CI（GitHub Actions）在 **Ubuntu / Windows / macOS** 三平台运行测试，并验证 Windows exe 与 macOS Apple Silicon / Intel `.app` 构建。Release 工作流会把构建产物上传到对应 GitHub Release；测试通过 `CI=1` 环境变量自动跳过防火墙与自动开浏览器步骤。
 
 ## 项目结构
 
